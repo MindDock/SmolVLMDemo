@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SmolVision // 实时视觉接入</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700&family=Rajdhani:wght@300;500;700&display=swap"
+        rel="stylesheet">
+
+    <!-- AR Dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+
+    <style>
+        :root {
+            --primary-glow: #00f3ff;
+            --secondary-glow: #bc13fe;
+            --success-color: #00ff9d;
+            --error-color: #ff0055;
+            --bg-dark: #050505;
+            --glass-bg: rgba(10, 10, 10, 0.65);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --font-display: 'Orbitron', sans-serif;
+            --font-body: 'Rajdhani', sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: #fff;
+            font-family: var(--font-body);
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background-image:
+                radial-gradient(circle at 10% 20%, rgba(188, 19, 254, 0.1) 0%, transparent 40%),
+                radial-gradient(circle at 90% 80%, rgba(0, 243, 255, 0.1) 0%, transparent 40%);
+        }
+
+        /* Video Container - The Main Stage */
+        .viewport {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #videoFeed {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            opacity: 0.8;
+            transition: opacity 0.5s ease;
+        }
+
+        /* AR Canvas Overlay */
+        #arOverlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            /* Let clicks pass through */
+            z-index: 5;
+        }
+
+        #videoFeed.scanning {
+            opacity: 1;
+        }
+
+        /* Overlay & HUD */
+        .hud-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            background:
+                linear-gradient(to bottom, rgba(0, 0, 0, 0.4) 0%, transparent 20%, transparent 80%, rgba(0, 0, 0, 0.6) 100%);
+            z-index: 10;
+        }
+
+        .scan-line {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 4px;
+            background: var(--primary-glow);
+            box-shadow: 0 0 15px var(--primary-glow);
+            opacity: 0;
+            animation: scan 3s infinite linear;
+            display: none;
+        }
+
+        body.active .scan-line {
+            display: block;
+            opacity: 0.5;
+        }
+
+        @keyframes scan {
+            0% {
+                top: 0%;
+                opacity: 0;
+            }
+
+            10% {
+                opacity: 0.8;
+            }
+
+            90% {
+                opacity: 0.8;
+            }
+
+            100% {
+                top: 100%;
+                opacity: 0;
+            }
+        }
+
+        /* History Panel */
+        .history-panel {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 350px;
+            height: 100%;
+            padding: 80px 20px 20px 20px;
+            /* Top padding for breathing room */
+            overflow-y: hidden;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            z-index: 25;
+            mask-image: linear-gradient(to bottom, transparent 0%, black 10%, black 90%, transparent 100%);
+            -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 10%, black 90%, transparent 100%);
+        }
+
+        .log-entry {
+            background: rgba(0, 0, 0, 0.4);
+            border-left: 2px solid var(--primary-glow);
+            padding: 10px;
+            font-size: 0.85rem;
+            color: rgba(255, 255, 255, 0.8);
+            font-family: 'Courier New', monospace;
+            animation: slideInLeft 0.5s ease-out;
+            transition: opacity 0.5s;
+        }
+
+        .log-entry.new {
+            border-color: var(--secondary-glow);
+            background: rgba(188, 19, 254, 0.1);
+        }
+
+        .log-time {
+            color: var(--primary-glow);
+            font-size: 0.7rem;
+            margin-bottom: 4px;
+            display: block;
+        }
+
+        @keyframes slideInLeft {
+            from {
+                opacity: 0;
+                transform: translateX(-20px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        /* Floating Response Card */
+        .ai-terminal {
+            position: absolute;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 80%;
+            /* Reduced width to accommodate side panel */
+            max-width: 700px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 12px;
+            padding: 20px;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+            transition: all 0.3s ease;
+            pointer-events: auto;
+            z-index: 20;
+        }
+
+        .ai-terminal:hover {
+            border-color: rgba(255, 255, 255, 0.2);
+            box-shadow: 0 0 40px rgba(0, 243, 255, 0.15);
+        }
+
+        .output-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            padding-bottom: 10px;
+        }
+
+        .status-badge {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-family: var(--font-display);
+            font-size: 0.8rem;
+            letter-spacing: 1px;
+            color: rgba(255, 255, 255, 0.7);
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: #555;
+            box-shadow: 0 0 5px #555;
+            transition: all 0.3s ease;
+        }
+
+        .status-dot.active {
+            background-color: var(--success-color);
+            box-shadow: 0 0 10px var(--success-color);
+            animation: pulse 1.5s infinite;
+        }
+
+        .status-dot.error {
+            background-color: var(--error-color);
+            box-shadow: 0 0 10px var(--error-color);
+        }
+
+        .status-dot.loading-ar {
+            background-color: var(--secondary-glow);
+            box-shadow: 0 0 10px var(--secondary-glow);
+            animation: pulse 0.5s infinite;
+        }
+
+        .latency {
+            font-family: 'Courier New', monospace;
+            font-size: 0.7rem;
+            color: var(--primary-glow);
+            opacity: 0.8;
+        }
+
+        .typewriter-text {
+            font-size: 1.1rem;
+            line-height: 1.6;
+            color: #eee;
+            min-height: 3.2rem;
+            white-space: pre-wrap;
+        }
+
+        /* Controls Panel (Top Right) */
+        .controls-panel {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 300px;
+            background: rgba(0, 0, 0, 0.8);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 8px;
+            padding: 15px;
+            transform: translateX(320px);
+            transition: transform 0.4s cubic-bezier(0.19, 1, 0.22, 1);
+            z-index: 30;
+        }
+
+        .controls-panel.visible {
+            transform: translateX(0);
+        }
+
+        .toggle-btn {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 31;
+            background: none;
+            border: none;
+            color: var(--primary-glow);
+            font-family: var(--font-display);
+            font-size: 1.5rem;
+            cursor: pointer;
+            opacity: 0.7;
+            transition: opacity 0.3s;
+        }
+
+        .toggle-btn:hover {
+            opacity: 1;
+            text-shadow: 0 0 10px var(--primary-glow);
+        }
+
+        .control-group {
+            margin-bottom: 15px;
+        }
+
+        .control-group label {
+            display: block;
+            font-size: 0.75rem;
+            color: rgba(255, 255, 255, 0.5);
+            margin-bottom: 5px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        input[type="text"],
+        select,
+        textarea {
+            width: 100%;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: #fff;
+            padding: 8px;
+            border-radius: 4px;
+            font-family: var(--font-body);
+            font-size: 0.9rem;
+            outline: none;
+            transition: border-color 0.3s;
+        }
+
+        input:focus,
+        select:focus,
+        textarea:focus {
+            border-color: var(--primary-glow);
+        }
+
+        .main-btn {
+            width: 100%;
+            padding: 12px;
+            background: rgba(0, 243, 255, 0.1);
+            border: 1px solid var(--primary-glow);
+            color: var(--primary-glow);
+            font-family: var(--font-display);
+            font-weight: bold;
+            font-size: 1rem;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-top: 10px;
+        }
+
+        .main-btn:hover {
+            background: var(--primary-glow);
+            color: #000;
+            box-shadow: 0 0 20px var(--primary-glow);
+        }
+
+        .main-btn.stop {
+            border-color: var(--error-color);
+            color: var(--error-color);
+            background: rgba(255, 0, 85, 0.1);
+        }
+
+        .main-btn.stop:hover {
+            background: var(--error-color);
+            color: #fff;
+            box-shadow: 0 0 20px var(--error-color);
+        }
+
+        /* Utilities */
+        .hidden {
+            display: none !important;
+        }
+
+        @keyframes pulse {
+            0% {
+                box-shadow: 0 0 0 0 rgba(0, 255, 157, 0.4);
+            }
+
+            70% {
+                box-shadow: 0 0 0 10px rgba(0, 255, 157, 0);
+            }
+
+            100% {
+                box-shadow: 0 0 0 0 rgba(0, 255, 157, 0);
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="viewport">
+        <video id="videoFeed" autoplay playsinline muted></video>
+        <canvas id="arOverlay"></canvas>
+        <div class="scan-line"></div>
+        <div class="hud-overlay"></div>
+    </div>
+
+    <!-- Left History Panel -->
+    <div id="historyPanel" class="history-panel">
+        <!-- Logs will be inserted here -->
+    </div>
+
+    <!-- Main Output Terminal -->
+    <div class="ai-terminal">
+        <div class="output-header">
+            <div class="status-badge">
+                <div id="statusDot" class="status-dot"></div>
+                <span id="statusText">系统待机</span>
+            </div>
+            <div class="latency" id="latencyStat">0ms</div>
+        </div>
+        <div class="typewriter-text" id="responseText">
+            > 初始化连接以查看实时分析...
+        </div>
+    </div>
+
+    <!-- Toggle for Config Panel -->
+    <button id="toggleConfig" class="toggle-btn">⚙</button>
+
+    <!-- Config Panel -->
+    <div id="configPanel" class="controls-panel">
+        <div class="control-group">
+            <label>API 地址</label>
+            <input id="baseURL" type="text" value="http://localhost:8080">
+        </div>
+
+        <div class="control-group">
+            <label>系统指令 (Prompt)</label>
+            <textarea id="instructionText" rows="2">Describe what you see briefly.</textarea>
+        </div>
+
+        <div class="control-group">
+            <label>刷新频率</label>
+            <select id="intervalSelect">
+                <option value="100">极速 (100ms)</option>
+                <option value="500" selected>标准 (500ms)</option>
+                <option value="1000">节能 (1s)</option>
+                <option value="3000">缓慢 (3s)</option>
+            </select>
+        </div>
+
+        <div class="control-group">
+            <label style="color:var(--secondary-glow)">AR 叠加层</label>
+            <select id="arMode">
+                <option value="on">开启 (Coco-SSD)</option>
+                <option value="off">关闭</option>
+            </select>
+        </div>
+
+        <button id="startButton" class="main-btn">初始化系统</button>
+    </div>
+
+    <canvas id="canvas" class="hidden"></canvas>
+
+    <script>
+        // DOM Elements
+        const video = document.getElementById('videoFeed');
+        const canvas = document.getElementById('canvas');
+        const arOverlay = document.getElementById('arOverlay');
+        const baseURL = document.getElementById('baseURL');
+        const instructionText = document.getElementById('instructionText');
+        const responseText = document.getElementById('responseText');
+        const intervalSelect = document.getElementById('intervalSelect');
+        const arModeSelect = document.getElementById('arMode');
+        const startButton = document.getElementById('startButton');
+        const statusDot = document.getElementById('statusDot');
+        const statusText = document.getElementById('statusText');
+        const latencyStat = document.getElementById('latencyStat');
+        const configPanel = document.getElementById('configPanel');
+        const toggleConfig = document.getElementById('toggleConfig');
+        const historyPanel = document.getElementById('historyPanel');
+
+        // State
+        let stream = null;
+        let isProcessing = false;
+        let stopSignal = false;
+        let arModel = null;
+        let arLoopId = null;
+
+        // --- UI Interactions ---
+        toggleConfig.addEventListener('click', () => {
+            configPanel.classList.toggle('visible');
+        });
+
+        function addToHistory(text) {
+            const entry = document.createElement('div');
+            entry.className = 'log-entry new';
+
+            const time = new Date().toLocaleTimeString([], {
+                hour12: false,
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+            });
+
+            entry.innerHTML = `
+                <span class="log-time">[${time}]</span>
+                ${text.substring(0, 80)}${text.length > 80 ? '...' : ''}
+            `;
+
+            // Prepend
+            historyPanel.insertBefore(entry, historyPanel.firstChild);
+
+            // Remove 'new' class after anim
+            setTimeout(() => entry.classList.remove('new'), 2000);
+
+            // Limit to 10
+            if (historyPanel.children.length > 10) {
+                historyPanel.removeChild(historyPanel.lastChild);
+            }
+        }
+
+        function updateStatus(state, message = "") {
+            switch (state) {
+                case 'idle':
+                    statusDot.className = 'status-dot';
+                    statusText.innerText = '系统待机';
+                    document.body.classList.remove('active');
+                    break;
+                case 'loading-ar':
+                    statusDot.className = 'status-dot loading-ar';
+                    statusText.innerText = '正在加载神经网络...';
+                    break;
+                case 'active':
+                    statusDot.className = 'status-dot active';
+                    statusText.innerText = '实时分析中';
+                    document.body.classList.add('active');
+                    break;
+                case 'error':
+                    statusDot.className = 'status-dot error';
+                    statusText.innerText = '连接错误';
+                    if (message) responseText.innerText = `> 错误: ${message}`;
+                    break;
+            }
+        }
+
+        // --- Core Logic ---
+
+        async function initCamera() {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 },
+                        facingMode: "environment"
+                    },
+                    audio: false
+                });
+                video.srcObject = stream;
+
+                // Wait for video to be ready to set canvas size
+                video.onloadedmetadata = () => {
+                    arOverlay.width = video.videoWidth;
+                    arOverlay.height = video.videoHeight;
+                };
+
+                responseText.innerText = "> 摄像头已连接。准备初始化 AI 链路。";
+            } catch (err) {
+                console.error("Camera Error:", err);
+                updateStatus('error', err.message);
+                alert(`无法访问摄像头: ${err.message}`);
+            }
+        }
+
+        // --- AR Logic (TensorFlow.js) ---
+
+        async function loadARModel() {
+            if (arModel) return arModel;
+            updateStatus('loading-ar');
+            responseText.innerText = "> 正在下载目标检测模型 [Coco-SSD]...";
+            try {
+                arModel = await cocoSsd.load();
+                responseText.innerText = "> 模型已加载。就绪。";
+                return arModel;
+            } catch (err) {
+                console.error("AR Load Error:", err);
+                responseText.innerText = "> AR 模型加载失败。仅运行 VLM。";
+                return null;
+            }
+        }
+
+        function drawRect(ctx, x, y, w, h, label, score) {
+            const color = score > 0.7 ? '#00f3ff' : '#bc13fe'; // Cyan high conf, Purple low
+
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+
+            // Draw Box
+            ctx.beginPath();
+            ctx.rect(x, y, w, h);
+            ctx.stroke();
+
+            // Draw Corners (Cyberpunk style)
+            const cornerSize = 10;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+
+            // Top Left
+            ctx.moveTo(x, y + cornerSize);
+            ctx.lineTo(x, y);
+            ctx.lineTo(x + cornerSize, y);
+
+            // Top Right
+            ctx.moveTo(x + w - cornerSize, y);
+            ctx.lineTo(x + w, y);
+            ctx.lineTo(x + w, y + cornerSize);
+
+            // Bottom Right
+            ctx.moveTo(x + w, y + h - cornerSize);
+            ctx.lineTo(x + w, y + h);
+            ctx.lineTo(x + w - cornerSize, y + h);
+
+            // Bottom Left
+            ctx.moveTo(x + cornerSize, y + h);
+            ctx.lineTo(x, y + h);
+            ctx.lineTo(x, y + h - cornerSize);
+
+            ctx.stroke();
+
+            // Label Background
+            ctx.fillStyle = color;
+            const textWidth = ctx.measureText(label).width;
+            ctx.fillRect(x, y - 20, textWidth + 10, 20);
+
+            // Label Text
+            ctx.fillStyle = '#000';
+            ctx.font = 'bold 12px "Orbitron", sans-serif';
+            ctx.fillText(`${label.toUpperCase()} ${Math.round(score * 100)}%`, x + 5, y - 5);
+        }
+
+        async function detectFrame() {
+            if (!isProcessing || !arModel) return;
+
+            // Ensure canvas matches video size
+            if (arOverlay.width !== video.videoWidth) {
+                arOverlay.width = video.videoWidth;
+                arOverlay.height = video.videoHeight;
+            }
+
+            const ctx = arOverlay.getContext('2d');
+
+            // Detection
+            const predictions = await arModel.detect(video);
+
+            // Clear previous draw
+            ctx.clearRect(0, 0, arOverlay.width, arOverlay.height);
+
+            // Draw new
+            predictions.forEach(prediction => {
+                drawRect(
+                    ctx,
+                    prediction.bbox[0],
+                    prediction.bbox[1],
+                    prediction.bbox[2],
+                    prediction.bbox[3],
+                    prediction.class,
+                    prediction.score
+                );
+            });
+
+            // Loop
+            if (isProcessing) {
+                arLoopId = requestAnimationFrame(detectFrame);
+            }
+        }
+
+        // --- VLM Logic ---
+
+        function captureImage() {
+            if (!stream || !video.videoWidth) return null;
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            // Lower quality for speed
+            return canvas.toDataURL('image/jpeg', 0.6);
+        }
+
+        async function sendFrame() {
+            if (stopSignal) {
+                isProcessing = false;
+                updateStatus('idle');
+                const ctx = arOverlay.getContext('2d');
+                ctx.clearRect(0, 0, arOverlay.width, arOverlay.height);
+                return;
+            }
+
+            const startTime = performance.now();
+            const imageBase64 = captureImage();
+
+            if (!imageBase64) {
+                // Video might not be ready, retry quickly
+                setTimeout(sendFrame, 100);
+                return;
+            }
+
+            const instruction = instructionText.value;
+            const url = `${baseURL.value}/v1/chat/completions`;
+
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        max_tokens: 100,
+                        messages: [
+                            {
+                                role: 'user', content: [
+                                    { type: 'text', text: instruction },
+                                    { type: 'image_url', image_url: { url: imageBase64 } }
+                                ]
+                            }
+                        ]
+                    })
+                });
+
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+                const data = await response.json();
+                const text = data.choices[0].message.content;
+
+                // Update UI
+                responseText.innerText = `> ${text}`;
+                addToHistory(text); // Add to log
+
+                // Latency calc
+                const endTime = performance.now();
+                const latency = Math.round(endTime - startTime);
+                latencyStat.innerText = `${latency}ms`;
+
+                // Adaptive color for latency
+                latencyStat.style.color = latency > 1000 ? '#ffaa00' : 'var(--primary-glow)';
+
+            } catch (error) {
+                console.error(error);
+                // Don't stop completely on one error, but show it
+                latencyStat.innerText = "ERR";
+                latencyStat.style.color = "var(--error-color)";
+            }
+
+            // Schedule next frame
+            // Logic: Wait for min interval, but don't stack requests
+            const minInterval = parseInt(intervalSelect.value, 10);
+            const elapsed = performance.now() - startTime;
+            const delay = Math.max(0, minInterval - elapsed);
+
+            setTimeout(sendFrame, delay);
+        }
+
+        async function startSystem() {
+            if (!stream) {
+                alert("摄像头未准备就绪。");
+                return;
+            }
+
+            // Check AR
+            const useAR = arModeSelect.value === 'on';
+            if (useAR && !arModel) {
+                await loadARModel();
+            }
+
+            stopSignal = false;
+            if (isProcessing) return;
+
+            isProcessing = true;
+            startButton.innerText = "终止系统";
+            startButton.classList.add('stop');
+
+            // Disable heavy inputs
+            configPanel.classList.remove('visible'); // Auto hide config
+            updateStatus('active');
+
+            sendFrame(); // Start VLM Loop
+
+            if (useAR && arModel) {
+                detectFrame(); // Start AR Loop
+            }
+        }
+
+        function stopSystem() {
+            stopSignal = true;
+            startButton.innerText = "初始化系统";
+            startButton.classList.remove('stop');
+            updateStatus('idle');
+
+            if (arLoopId) cancelAnimationFrame(arLoopId);
+            const ctx = arOverlay.getContext('2d');
+            ctx.clearRect(0, 0, arOverlay.width, arOverlay.height);
+
+            responseText.innerText = "> 系统已终止。";
+        }
+
+        startButton.addEventListener('click', () => {
+            if (isProcessing) stopSystem();
+            else startSystem();
+        });
+
+        window.addEventListener('resize', () => {
+            // Keep canvas size synced
+            if (video) {
+                arOverlay.width = video.videoWidth;
+                arOverlay.height = video.videoHeight;
+            }
+        });
+
+        // Initialize
+        window.addEventListener('DOMContentLoaded', initCamera);
+        window.addEventListener('beforeunload', () => {
+            if (stream) stream.getTracks().forEach(t => t.stop());
+        });
+    </script>
+</body>
+
+</html>
